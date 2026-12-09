@@ -1,0 +1,65 @@
+[web] GET /
+  [PASS] 首页 200（got 200）
+  [PASS] 首页包含中文标题
+  [PASS] 首页包含曲线画布
+  [PASS] 首页引用 app.js
+  [PASS] 首页包含模式切换与起止档控件
+  [PASS] 首页包含扫描明细表与样例按钮
+[web] GET /healthz
+  [PASS] healthz 报告求解器存在：{'ok': True, 'service': 'double-grating-trial', 'solver_bin': '/workspace/build/solver', 'solver_exists': True}
+[web] POST /api/solve 样例 A/B/C（真实 C++ 进程）
+  [PASS] A HTTP 200 ok（200 None）
+  [PASS] A 曲线恰为 64 点
+  [PASS] A 峰位 [0, 1] == [0, 1]
+  [PASS] A 漂移 < 1e-9
+  [PASS] A 返回求解耗时
+  [PASS] A 返回进程墙钟
+  [PASS] B HTTP 200 ok（200 None）
+  [PASS] B 曲线恰为 64 点
+  [PASS] B 峰位 [32, 33] == [32, 33]
+  [PASS] B 漂移 < 1e-9
+  [PASS] B 返回求解耗时
+  [PASS] B 返回进程墙钟
+  [PASS] C HTTP 200 ok（200 None）
+  [PASS] C 曲线恰为 64 点
+  [PASS] C 峰位 [0, 32] == [0, 32]
+  [PASS] C 漂移 < 1e-9
+  [PASS] C 返回求解耗时
+  [PASS] C 返回进程墙钟
+[web] POST /api/solve 整档扫描（真实 C++ 批量进程，N=128 全档）
+  [PASS] 批量扫描 HTTP 200 ok（200 None）
+  [PASS] 批量响应 mode=gear_scan
+  [PASS] 批量 min_curve 恰为 64 点
+  [PASS] 批量 min_gears 恰为 64 档号
+  [PASS] 批量扫描 129 档（0～128 含首尾）
+  [PASS] 批量推荐格非空且按序：[21, 53]
+  [PASS] best_min_transmission == max(min_curve)
+  [PASS] 推荐格符合 1e-11 并列容差：[21, 53] == [21, 53]
+  [PASS] 批量漂移列表为空且最大漂移 < 1e-9
+  [PASS] 批量返回求解耗时与墙钟
+  [PASS] min_gears 均在 0～128
+[web] POST /api/scan 别名 + k_start/k_end 别名（N=64 子范围）
+  [PASS] /api/scan 200 ok（200）
+  [PASS] k_start/k_end 别名与 4 档计数正确
+[web] 扫描范围非法 -> 400
+  [PASS] 非法扫描范围用例 0 -> 400（got 400）
+  [PASS] 非法扫描范围用例 1 -> 400（got 400）
+  [PASS] 非法扫描范围用例 2 -> 400（got 400）
+  [PASS] 非法扫描范围用例 3 -> 400（got 400）
+[web] 批量 POWER_DRIFT 契约 -> 422、带超限档、无最低功率/推荐格
+  [PASS] 批量漂移超限返回 422（got 422）
+  [PASS] 错误码 POWER_DRIFT
+  [PASS] 响应携带全部超限档 drift_gears
+  [PASS] 批量漂移响应不携带最低功率/推荐格/曲线（前端撤下）
+[web] 非法参数 -> 400
+  [PASS] 非法用例 0 -> 400（got 400）
+  [PASS] 非法用例 1 -> 400（got 400）
+  [PASS] 非法用例 2 -> 400（got 400）
+  [PASS] 非法用例 3 -> 400（got 400）
+  [PASS] 非法用例 4 -> 400（got 400）
+[web] POWER_DRIFT 契约 -> 422 且无曲线
+  [PASS] 漂移超限返回 422（got 422）
+  [PASS] 错误码 POWER_DRIFT
+  [PASS] 漂移响应不携带 curve（前端撤曲线）
+
+WEBCHECK PASS（54 项断言）

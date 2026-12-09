@@ -1,0 +1,31 @@
+批量验收求解器: /workspace/build/solver
+Python: 3.11.2  平台: Linux x86_64
+[1] 逐档参考：0～128 共 129 个独立单档进程（r1=0.6,r2=0.45,N=65536）
+
+    逐档 solve_ms 合计 = 2607.5 ms；进程墙钟合计 = 2964.8 ms；最大漂移 = 9.79e-13
+[2] 一次批量扫描（重复 5 次取中位数计时）
+    run 1: solve_ms=472.99 wall_ms=476.2 ok=True
+    run 2: solve_ms=457.86 wall_ms=461.7 ok=True
+    run 3: solve_ms=458.35 wall_ms=462.0 ok=True
+    run 4: solve_ms=467.07 wall_ms=470.8 ok=True
+    run 5: solve_ms=466.76 wall_ms=470.4 ok=True
+  [PASS] 批量响应 mode=gear_scan — gear_scan
+  [PASS] min_curve 恰为 64 点
+  [PASS] min_gears 恰为 64 且档位合法
+  [PASS] 扫描档数 = 129（含首尾）
+  [PASS] recommended 与 1e-11 并列容差集合一致 — recommended=[21, 53] ties=[21, 53]
+  [PASS] 任务基准推荐格 == [21,53] — [21, 53]
+  [PASS] best_min ≈ 0.2330945773273（|差|<1e-10） — got=0.23309457732731206 diff=1.207e-14
+  [PASS] recommended 条目携带 min_transmission/min_gear/shift
+  [PASS] 64 格最低值 vs 逐档参考最大差 <= 1e-10 — worst=2.568e-13 at j=28（参考 j=28=0.13432645360948633,批量=0.13432645360974316）
+  [PASS] 推荐格与逐档参考的 1e-11 并列集一致 — batch=[21, 53] ref=[21, 53]
+  [PASS] 提速闸门：批量 solve_ms 中位数 <= 逐档 solve_ms 合计的 1/2 — batch=466.8ms / refSum=2607.5ms ratio=0.179（要求 <=0.5）
+  [PASS] 墙钟口径：批量墙钟中位数 <= 129 进程墙钟合计的 1/2（信息性） — batch=470.4ms / refWallSum=2964.8ms ratio=0.159
+  [PASS] 批量进程 VmHWM <= 32768 KiB（32 MiB） — vm_hwm_kb=6668（6.51 MiB）
+  [PASS] 批量进程 getrusage ru_maxrss <= 32768 KiB — peak_rss_kb=13568（13.25 MiB）
+  [PASS] 全档最大功率漂移 < 1e-9 — max_drift=1.303e-12
+  [PASS] scan.drift_gears 为空 — []
+  [PASS] 子范围 k_start/k_end=10..20（N=256）返回 11 档结果 — ok=True n=11
+
+报告已写入 docs/evidence/batch-report.json（耗时 5.33 s）
+================ BATCH CHECK PASS ================

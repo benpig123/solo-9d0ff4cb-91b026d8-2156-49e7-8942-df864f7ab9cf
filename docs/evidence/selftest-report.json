@@ -22,7 +22,7 @@
             ],
             "max_transmission": 0.2343750000000001,
             "relative_drift": 4.440892098500626e-16,
-            "solve_ms": 0.032246
+            "solve_ms": 0.03554
           },
           "128": {
             "rmse": 0.0034370560792905264,
@@ -32,7 +32,7 @@
             ],
             "max_transmission": 0.22656250000000022,
             "relative_drift": 6.87622002348484e-16,
-            "solve_ms": 0.048109
+            "solve_ms": 0.053216
           }
         },
         "criterion": {
@@ -60,7 +60,7 @@
             ],
             "max_transmission": 0.23437500000000006,
             "relative_drift": 2.220446049250313e-16,
-            "solve_ms": 0.02804
+            "solve_ms": 0.041066
           },
           "128": {
             "rmse": 0.0034370560792905246,
@@ -70,7 +70,7 @@
             ],
             "max_transmission": 0.22656250000000022,
             "relative_drift": 6.87622002348484e-16,
-            "solve_ms": 0.04501
+            "solve_ms": 0.055216
           }
         },
         "criterion": {
@@ -83,9 +83,9 @@
       }
     ],
     "rss_sample_c": {
-      "vmhwm_kib": 5264,
-      "self_reported_peak_rss_kib": 17280,
-      "children_rusage_maxrss_kib": 17280,
+      "vmhwm_kib": 5120,
+      "self_reported_peak_rss_kib": 17408,
+      "children_rusage_maxrss_kib": 17408,
       "limit_kib": 32768,
       "skip": false,
       "peaks": [
@@ -93,13 +93,13 @@
         32
       ],
       "max_transmission": 0.12500000000015588,
-      "solve_ms": 19.429616,
+      "solve_ms": 19.66183,
       "relative_drift": 1.2152501227546963e-12
     },
     "reproducibility": {
       "rounds_per_group": 10,
       "total_runs": 30,
-      "wall_seconds": 0.279,
+      "wall_seconds": 0.278,
       "groups": {
         "A_0.24_0.22_k0": {
           "rounds": 10,
@@ -118,9 +118,9 @@
           "max_relative_drift": 6.87622002348484e-16,
           "rss_kb_max": 17536,
           "timing": {
-            "min_ms": 0.0401,
-            "median_ms": 0.0435,
-            "max_ms": 0.0549
+            "min_ms": 0.0441,
+            "median_ms": 0.0477,
+            "max_ms": 0.0611
           },
           "passed": true
         },
@@ -141,9 +141,9 @@
           "max_relative_drift": 6.87622002348484e-16,
           "rss_kb_max": 17536,
           "timing": {
-            "min_ms": 0.0419,
-            "median_ms": 0.0452,
-            "max_ms": 0.0489
+            "min_ms": 0.0478,
+            "median_ms": 0.0527,
+            "max_ms": 0.0582
           },
           "passed": true
         },
@@ -164,16 +164,125 @@
           "max_relative_drift": 1.2152501227546963e-12,
           "rss_kb_max": 17536,
           "timing": {
-            "min_ms": 19.0486,
-            "median_ms": 19.1931,
-            "max_ms": 19.8607
+            "min_ms": 19.3783,
+            "median_ms": 19.5093,
+            "max_ms": 19.6213
           },
           "passed": true
         }
       }
     },
-    "error_contract": "PASS"
+    "error_contract": "PASS",
+    "batch_scan": {
+      "result": "PASS",
+      "passed": true,
+      "max_min_diff_vs_reference": 2.5682234117141434e-13,
+      "speed": {
+        "reference_solve_ms_sum": 2582.4810559999996,
+        "batch_solve_ms_median": 462.996512,
+        "ratio_solve": 0.17928360439442467,
+        "reference_wall_ms_sum": 2922.0547480508685,
+        "batch_wall_ms_median": 466.5892072953284,
+        "ratio_wall": 0.1596784617422253,
+        "gate": 0.5
+      },
+      "batch_runs": [
+        {
+          "solve_ms": 462.996512,
+          "wall_ms": 466.5892072953284,
+          "rc": 0
+        }
+      ],
+      "checks": [
+        {
+          "name": "批量响应 mode=gear_scan",
+          "passed": true,
+          "detail": "gear_scan"
+        },
+        {
+          "name": "min_curve 恰为 64 点",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "min_gears 恰为 64 且档位合法",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "扫描档数 = 129（含首尾）",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "recommended 与 1e-11 并列容差集合一致",
+          "passed": true,
+          "detail": "recommended=[21, 53] ties=[21, 53]"
+        },
+        {
+          "name": "任务基准推荐格 == [21,53]",
+          "passed": true,
+          "detail": "[21, 53]"
+        },
+        {
+          "name": "best_min ≈ 0.2330945773273（|差|<1e-10）",
+          "passed": true,
+          "detail": "got=0.23309457732731206 diff=1.207e-14"
+        },
+        {
+          "name": "recommended 条目携带 min_transmission/min_gear/shift",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "64 格最低值 vs 逐档参考最大差 <= 1e-10",
+          "passed": true,
+          "detail": "worst=2.568e-13 at j=28（参考 j=28=0.13432645360948633,批量=0.13432645360974316）"
+        },
+        {
+          "name": "推荐格与逐档参考的 1e-11 并列集一致",
+          "passed": true,
+          "detail": "batch=[21, 53] ref=[21, 53]"
+        },
+        {
+          "name": "提速闸门：批量 solve_ms 中位数 <= 逐档 solve_ms 合计的 1/2",
+          "passed": true,
+          "detail": "batch=463.0ms / refSum=2582.5ms ratio=0.179（要求 <=0.5）"
+        },
+        {
+          "name": "墙钟口径：批量墙钟中位数 <= 129 进程墙钟合计的 1/2（信息性）",
+          "passed": true,
+          "detail": "batch=466.6ms / refWallSum=2922.1ms ratio=0.160"
+        },
+        {
+          "name": "批量进程 VmHWM <= 32768 KiB（32 MiB）",
+          "passed": true,
+          "detail": "vm_hwm_kb=6588（6.43 MiB）"
+        },
+        {
+          "name": "批量进程 getrusage ru_maxrss <= 32768 KiB",
+          "passed": true,
+          "detail": "peak_rss_kb=18304（17.88 MiB）"
+        },
+        {
+          "name": "全档最大功率漂移 < 1e-9",
+          "passed": true,
+          "detail": "max_drift=1.303e-12"
+        },
+        {
+          "name": "scan.drift_gears 为空",
+          "passed": true,
+          "detail": "[]"
+        },
+        {
+          "name": "子范围 k_start/k_end=10..20（N=256）返回 11 档结果",
+          "passed": true,
+          "detail": "ok=True n=11"
+        }
+      ],
+      "elapsed_seconds": null
+    }
   },
   "result": "PASS",
-  "elapsed_seconds": 0.36
+  "elapsed_seconds": 4.33
 }

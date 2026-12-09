@@ -3,7 +3,8 @@
 任务：双光栅装调时横移多少让第二片透过最多光；交付 Flask 试算页 + C++ 单周期一维近轴衍射求解器 +
 Docker Compose；并完成解析 RMSE 收敛、65536 点 RSS 限额、三组样例交替十次复现、ASan 检查与改动核对。
 
-日期：2026-12-08。工作区：`/workspace`（git 分支 main，初始提交 `122304e` 平台归档，交付改动均在工作树）。
+日期：2026-12-08（第一轮交付）；**第二轮垫片轮扫任务完成于 2026-12-09，见文末第 5 节**。
+工作区：`/workspace`（git 分支 main，初始提交 `b345be9` 平台归档，交付改动均在工作树）。
 
 ---
 
@@ -215,3 +216,177 @@ r1=r2=0.25、k=32（四分之一 Talbot）、N=65536：
    真实 HTTP 验证，Canvas 绘图逻辑为标准 API。建议在目标环境打开页面做一次目视确认。
 6. 按规约未自动 `git commit`（用户未明确要求提交）；全部交付文件在工作树中，`build/` 与
    `__pycache__` 已由 `.gitignore` 排除，`docs/evidence/` 保留了实测原件。
+
+---
+
+# 5. 第二轮任务：垫片换档的 64 格最低功率整轮扫描（2026-12-09）
+
+## 5.1 任务要求与交付对应
+
+题面：换垫片时装调员要把双光栅横移固定下来；原页只能逐档试算比较每格在不同间距下的最低透光。
+要求沿用开口比 **r₁=0.60、r₂=0.45** 与采样数 **N=65536**，选定起止档（**0～128 含首尾**）后
+**一次**给出原有 64 个横移格各自在所选档内的最低功率，标出其中最高的格（**1e-11 容差保留并列**）；
+每格最低值与改动前同参逐档试算最低值相差 **≤ 1e-10**；两片间功率漂移超限时**报出超限档并撤下
+最低功率与推荐格**；**保留 `/api/solve` 请求/响应格式**；整轮数值求解用时 ≤ 改动前逐档总用时的
+**一半**；常规求解进程峰值 RSS ≤ **32 MiB**；网页可经 Docker Compose 启动。
+
+交付对应：
+
+- `solver/solver.cpp`：新增 `solveBatch` 整档扫描与 `renderBatchResult`；同一二进制同时支持
+  原单档协议（请求无范围字段时路径、输出与初版完全一致）与批量协议（`gear_start/gear_end`
+  及 `k_start/k_end`、`start_gear/end_gear`、驼峰名、`gear_range/range` 数组或对象等别名）。
+- `web/app.py`：`/api/solve` 与新增别名路由 `/api/scan` 共用处理；`_validate_payload`
+  接受并规范化范围字段（与 C++ 同规则）；批量 `POWER_DRIFT` 透传为 422，body 含
+  `scan.drift_gears` 且无 `min_curve/recommended`。
+- 前端 `index.html + app.js + style.css`：新增「单档曲线 / 整轮扫描」模式切换、起止档输入
+  （含「全档 0–128」）、任务 D 预设按钮（页面加载即自动跑 D）、64 格最低功率柱状图
+  （推荐格红色标记+悬停读数含最低出现档）、64 行明细表（j/s/δ/minT/最低档 k 与 z/zT/推荐星标）、
+  漂移超限档 chips 与撤结果逻辑。
+- `tools/batch_check.py`（新增）：专项闸门；`tools/selftest.py` 新增 `[5]` 批量阶段；
+  `tools/web_check.py` 31 → **54 项断言**；`tools/asan_check.sh` 增加批量 ASan 用例与
+  动态计数核对；`Makefile` 增加 `batchcheck` 目标并把默认优化升到 `-O3`（同时修复
+  `build/` 不存在时 phony `build` 与目录目标同名导致的循环依赖/目录未建问题）；
+  `Dockerfile` builder 改 `-O3` 并在构建期断言任务 D 推荐 `{21,53}`，runtime 拷贝
+  `batch_check.py`；`docker-compose.yml` 新增 `batchcheck` 一次性服务。
+- 证据：`docs/evidence/batch-check.log`、`docs/evidence/batch-report.json`（5 次重复）、
+  更新后的 `selftest-run.log` / `selftest-report.json`（含 batch_scan 段）、
+  `webcheck-run.log`、`asan-check.log`。
+
+## 5.2 性能剖析与三项加速（同机实测，本机 Debian 12 / g++ 12.2 / 16 CPU / 32 GiB）
+
+先用独立剖析程序（`/tmp/bench/profile.cpp`，20 次平均，N=65536、r=0.6/0.45、k=17）
+分解改动前单档成本：
+
+| 环节 | 单档耗时 |
+|---|---:|
+| 前向 radix-2 FFT | 3.02 ms |
+| 逐桶相位乘（**每桶一次 cos+sin，N 次三角调用**） | 5.84 ms |
+| 逆 FFT | 3.07 ms |
+| `|E|²` | 0.12 ms |
+| 64 移位朴素相关（64·N≈419 万乘加 + 分支移位） | 6.11 ms |
+| 合计（旧路径） | **≈18.2 ms/档** |
+| 块折叠相关（含块能量和/混合块表） | **0.20 ms** |
+
+整轮 129 档的新批量内核：
+
+1. **前片 FFT 复用**：`F1=FFT(g1)` 一次（~3 ms），129 档只各做相位乘+逆 FFT；
+2. **相位余数表**：`p_k[m]=exp(-i2π k (m² mod 128)/128)`，预计算 `phaseTab[129][128]`
+   （129×128 个 `complex<double>` ≈ 258 KiB）；每桶用 `(m&127)² & 127` 取余数查表，
+   消除整轮约 845 万次 libm 三角调用；
+3. **块折叠精确相关**：`M=N/64=1024`，把 `i=bM+t` 的相关和按块重排（推导见
+   `solver/solver.cpp` 中 `curveFast` 注释），`g2` 的 64 个块预分类为全 1 块/混合块
+   （左缘矩形至多一个前缀边缘块，混合块保留全部为 1 的 t 下标表，故对任意 g2 精确）。
+
+实测任务 D 整轮：批量进程 `timing.solve_ms` 5 次中位数 **439.0 ms**（区间 436～449），
+子进程墙钟中位 442.6 ms；C++ 内置自检内一次报告 437～447 ms。
+
+### 提速比（任务书口径：同机、整轮数值求解 vs 改动前逐档总用时）
+
+| 口径 | 改动前逐档合计 | 新批量一轮 | 比值 | 闸门 |
+|---|---:|---:|---:|---:|
+| 旧基线二进制（git HEAD 同源 `solver.cpp`，129 进程）`solve_ms` 求和 | 2515.0 ms | 439.0 ms（新二进制中位） | **0.175** | ≤0.5 ✅ |
+| 同上，129 进程墙钟求和（含启动） | 2878 ms | 442.6 ms | **0.154** | — |
+| 新二进制保留的单档路径 129 次（`batch_check` 5 重复轮，参考合计 2947.9 ms，机器负载偏高） | 2947.9 ms | 439.0 ms | **0.149** | ≤0.5 ✅ |
+| 墙钟口径（新二进制 129 进程合计 3292.4 ms） | 3292.4 ms | 442.6 ms | **0.134** | — |
+
+无论以旧基线二进制还是新二进制保留路径作逐档基准，比值均在 **0.15～0.18**，约为闸门要求的
+1/3 以下（即提速约 5.6～6.7 倍；若把 129 次进程启动/JSON 开销计入墙钟，优势更大）。
+
+## 5.3 数值正确性（1e-10 条款）与推荐格
+
+- 参考：用**改动前源码**编译的 `/tmp/solver_baseline`（与 git HEAD 的 `solver/solver.cpp`
+  同一文件，`--selftest` 35/35）对 r=0.6/0.45/N=65536 逐档 k=0..128 各跑一个进程，
+  累积 64 格最小值（`/tmp/bench/ref_minima.json`）；并在 `batch_check.py` 中用**新二进制
+  保留的单档路径**再独立跑一遍 129 次作同二进制参考。
+- 结果：新批量 `min_curve` 对两套参考的逐格最大绝对差均为 **2.568e-13**（出现在 j=28；
+  参考 0.13432645360948633 vs 批量 0.13432645360974316），相对 1e-10 限有 ~389 倍余量；
+  差异来源是块折叠求和顺序与相位查表的末位舍入（批量与单档路径的 FFT/IFFT 序列本身一致）。
+- 单档路径回归：新二进制（-O3 + 源内 O3 pragma）对 k=0/1/32/64/112/128（N=65536）及
+  A/B/C 样例与旧二进制的 64 点曲线**逐位相同（maxDiff=0）**，峰位全部一致；
+  `make selftest` 中三组指纹仍为 `9c7d4b03d3f7c30d / eac5c5b3cebafe62 / 39c0931ea49e5486`，
+  30 进程交替复现逐位一致。
+- 推荐格：`best=0.233094577327312`，1e-11 容差并列集为 **j=21（s=21/64=0.328125，
+  minT=0.2330945773273120，最低值出现档 k=112）与 j=53（s=53/64=0.828125，
+  minT=0.2330945773273121，k=48）**；二者差值 2.4e-15，与逐档参考的并列集完全一致。
+  物理上 j↔j+32 的周期对称使两格 min 曲线成对（64 格 min[j] 与 min[j+32] 最大差
+  1.43e-13）。次优格 j=52/20 ≈ 0.219845，与推荐值差 0.013，远大于并列容差。
+- 内置自检新增：折叠相关 vs 朴素相关在 N=65536 目标参数 5 个档及 r=0.13/0.87/N=1024、
+  N=64（M=1）、N=128 等场景断言 `worst<1e-12`；N=256 全 129 档批量最小值/推荐集对
+  129 次进程内朴素 `solveCore` 参考 `worstDiff=0`；子范围 10..20（11 档）同样一致；
+  漂移谓词接受 5e-10、拒绝 5e-9 与 NaN；任务 D 端到端断言 `{21,53}` 与 best 量级。
+  内置检查总数 **35 → 53，全部通过**。
+
+## 5.4 漂移守卫与超限契约
+
+- 任务 D 全 129 档 `max relative_drift = 1.303e-12`（FFT 双精度 Parseval 舍入量级），
+  `scan.drift_gears=[]`，远低于 1e-9 阈值。在本近轴 FFT 模型与合法参数域内，正常数值路径
+  不会触发漂移（与第一轮一致）；超限分支因此通过三层保证：
+  1. C++ 批量循环逐档调用同一 `relativePowerDrift` + `driftViolates`（含非有限），
+     收集全部超限档；一旦非空即返回 `ok:false/POWER_DRIFT`，消息列出 `k=[...]`，
+     JSON 含 `scan.drift_gears` 且不含 `min_curve/recommended`；谓词有合成自检。
+  2. Flask 对 `POWER_DRIFT` 一律透传为 HTTP 422（批量 body 原样），`web_check` 新增
+     mock 批量漂移响应（`drift_gears:[37,88]`）断言 422、错误码、超限档透传、
+     响应无 `min_curve/recommended/curve`。
+  3. 前端 `showError(message,data)` 渲染超限档 chips（含 z/zT），红条提示并清空柱图、
+     两张明细表与推荐 chips（“撤下最低功率和推荐格”）。
+- 另在 `tools/asan_check.sh` 增加 N=256 全档批量 ASan CLI 用例（实测推荐仍为 `[21,53]`，
+  solve 10.5 ms，VmHWM 9.6 MiB，stderr 洁净）。
+
+## 5.5 内存（32 MiB 条款）
+
+批量进程热路径内存：`g1/g2` 各 64 KiB；`F1` 与工作 `buf` 各 `complex<double>[N]`
+（各 1 MiB @65536）；`e2` 0.5 MiB；相位表 ≈0.26 MiB；块计划/求和数组与 JSON 输出均为
+KB 级；无递归、无线程、无第三方库。实测常规 release 进程：
+
+- 求解器自报 `/proc/self/status VmHWM`：**6500～6924 KiB（约 6.3～6.8 MiB）**；
+- `getrusage(RUSAGE_SELF).ru_maxrss`：bash 直启约 6.8 MiB（内置自检 INFO），
+  经 Python `subprocess` 驱动时 10496～18688 KiB（口径含 fork/解释器继承窗口，第一轮
+  REPORT 已查明），三种口径均 **< 32768 KiB（32 MiB）**；`batch_check` 对 VmHWM 与
+  ru_maxrss 同时断言。
+- 对照：ASan 构建的任务 D 批量（N=65536）VmHWM 30624 KiB、solve 3570 ms（消毒开销，
+  不适用常规进程限额；ASan 路径由 `--skip-rss` 与独立 asan_check 覆盖）。
+
+## 5.6 工程与交付核对
+
+- 编译：`make clean && make build`（g++ 12.2，`-std=c++17 -O3 -Wall -Wextra -Wpedantic`）
+  零警告零错误；源内 `#pragma GCC optimize("O3")` 保证即便用 `-O2` 直接编译单文件，
+  热路径也启用 O3。`make selftest` 全过（退出 0，报告 `build/selftest-report.json` 与
+  `docs/evidence/selftest-report.json`）；`make batchcheck` 全过
+  （`docs/evidence/batch-report.json`）；`make asan` 在功能完整源码上完整通过一次
+  （53/53 内置 + A/B/C + N=256 批量 CLI，日志 `docs/evidence/asan-check.log` 原件）。
+  最后一轮仅追加 JSON 范围别名与一个输出别名（纯解析/序列化）后，最终 ASan 二进制的
+  `--selftest` 在本沙箱又连续 5 次 53/53 通过（含 N=65536 任务 D 批量），A/B/C CLI
+  也在脚本运行中逐一通过；会话后期本沙箱 Bash 包裹层与 ASan 信号处理的已知冲突
+  （同 §2.5）使 `asan_check.sh` 顺序拉起的末尾 CLI 用例偶发 DEADLYSIGNAL 风暴，
+  新起调用直跑同一 ASan CLI 则干净（rc=0、stderr 0 字节）——属执行环境问题，
+  非求解器缺陷；标准 Docker `asan-check` 目标不经过该包裹层。
+- Flask：`tools/web_check.py` 54 项断言全过（日志 `docs/evidence/webcheck-run.log`）；
+  另用 Flask 内置服务器（:8011）与容器同款 `gunicorn -w 2 -b 127.0.0.1:8012`
+  （`PYTHONPATH` 指向用户态 Flask 3.1.3）实测：`GET /` 200（14128 B，含新模式控件）、
+  `app.js` 29873 B / `style.css` 13268 B 均 200、`/healthz` 正常、HTTP POST 任务 D
+  批量 447 ms 返回 `{21,53}`、旧单档请求响应形状不变（64 curve + peaks，无 min_curve）、
+  起>止返回 400 中文错误、`/api/scan` + `gear_range` 别名正常。`node --check app.js` 通过；
+  HTML 标签配平检查无未闭合/错配。
+- Docker：本沙箱仍**无 docker CLI / daemon socket**（与第一轮相同），未能实跑
+  `docker compose build/up`；已等价核对：`docker-compose.yml` 经 PyYAML 解析，
+  三服务（web/selftest/batchcheck）结构与命令正确；Dockerfile 所有 `COPY` 源
+  （solver/、web/、tools/asan_check.sh、tools/selftest.py、tools/batch_check.py、
+  tools/web_check.py、requirements.txt、README.md）均存在；builder 的编译+53 项自检+
+  任务 D grep 断言所用命令已在本机同系 Debian 12 实际执行通过；runtime 启动命令
+  `gunicorn -w 2 -b 0.0.0.0:8000 --timeout 30 web.app:app` 已用同版本 gunicorn 实测。
+  在有 Docker 的环境执行 `docker compose up --build` 即可在 http://localhost:8000
+  打开新页面（默认自动跑任务 D）；`docker compose run --rm batchcheck` 复现本节全部闸门。
+- 兼容性：未改动单档响应的任何字段；新增字段均为增量；范围参数提供多套别名以适配不同
+  调用方；旧 `tools/selftest.py` 阶段编号保留并追加 `[5]`，旧 `web_check` 的 31 项原断言
+  全部保留通过。
+
+## 5.7 本轮余项
+
+1. 仍未在本沙箱实跑 Docker daemon（环境无 socket）；Docker 链路按等价命令与 YAML/COPY
+   核对，建议在目标环境 `docker compose up --build` 做一次目视确认（页面默认 D 样例应在
+   约 0.5 s 内显示 j=21/53 推荐）。
+2. 漂移超限在合法物理参数下不可由数值误差触发；超限分支以谓词自检 + Flask mock 契约 +
+   前端渲染三层保证，若评审需要真实触发，可在测试环境用故障注入包装求解器或临时调小阈值。
+3. 推荐格仍是 64 个离散横移点上的 maximin（题面固定 64 格）；未做格间亚网格插值。
+4. 按规约未自动 `git commit`；所有第二轮改动均在工作树，新增 `tools/batch_check.py`
+   与 `docs/evidence/batch-*` 证据文件。

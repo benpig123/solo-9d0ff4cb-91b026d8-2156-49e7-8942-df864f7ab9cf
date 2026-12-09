@@ -14,10 +14,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY solver/ ./solver/
-RUN g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic solver/solver.cpp -o /out/solver \
+# 构建期自检：全部内置检查必须通过（汇总行 N/N），且任务 D 整档扫描推荐格为 {21,53}
+RUN g++ -std=c++17 -O3 -Wall -Wextra -Wpedantic solver/solver.cpp -o /out/solver \
     && /out/solver --selftest >/tmp/builtin.log 2>&1 \
     && tail -1 /tmp/builtin.log \
-    && grep -q "35/35 checks passed" /tmp/builtin.log
+    && grep -qE "^== selftest: ([0-9]+)/\1 checks passed ==$" /tmp/builtin.log \
+    && grep -q "TASK batch recommended == {21,53} (got 21,53,)" /tmp/builtin.log
 
 # ---------- 阶段 2（可选）：ASan/UBSan 检查 ----------
 FROM python:3.12-slim AS asan-check
@@ -50,6 +52,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=builder /out/solver /app/solver/solver
 COPY web/ ./web/
 COPY tools/selftest.py ./tools/selftest.py
+COPY tools/batch_check.py ./tools/batch_check.py
 COPY tools/web_check.py ./tools/web_check.py
 COPY README.md ./README.md
 

@@ -13,7 +13,7 @@
       <span class="brand-mark">⛓</span>
       <div>
         <h1>双光栅装调 · 横移寻优试算页</h1>
-        <p class="subtitle">同周期双片光栅 · 单周期一维近轴衍射（C++ / FFT）· 64 个等距横移位置 · 功率以前片入射功率为单位</p>
+        <p class="subtitle">同周期双片光栅 · 单周期一维近轴衍射（C++ / FFT）· 64 个等距横移位置 · 单档曲线与 0～128 档整轮最低功率扫描 · 功率以前片入射功率为单位</p>
       </div>
     </div>
     <div class="header-meta">
@@ -27,6 +27,13 @@
   <!-- ======================= 参数面板 ======================= -->
   <section class="card panel-form" aria-label="参数填写">
     <h2 class="card-title"><span class="num">1</span>填写装调参数</h2>
+
+    <div class="mode-switch" role="tablist" aria-label="试算模式">
+      <button type="button" class="mode-btn" id="mode_single_btn" data-mode="single" role="tab"
+              aria-selected="false">单档曲线<br><small>指定一个间距档 k</small></button>
+      <button type="button" class="mode-btn active" id="mode_scan_btn" data-mode="scan" role="tab"
+              aria-selected="true">整轮扫描<br><small>起止档内每格最低功率</small></button>
+    </div>
 
     <div class="field">
       <label for="r1_num">前片开口比 r<sub>1</sub>
@@ -50,8 +57,8 @@
       </div>
     </div>
 
-    <div class="field">
-      <label for="gear_num">间距档 k
+    <div class="field" id="gear_field">
+      <label for="gear_num">间距档 k（单档模式）
         <span class="hint">0～128 整数；每档 = 完整自成像距离 z<sub>T</sub> 的 1/128</span>
       </label>
       <div class="input-row">
@@ -61,6 +68,28 @@
       </div>
       <div class="readout">物理间距 z / z<sub>T</sub> = <strong id="zt_frac">0 / 128 = 0.000</strong>
         <span class="muted">（z<sub>T</sub> = 2d²/λ；k=64 为半距，k=32 为四分之一距，k=128 为完整自成像）</span>
+      </div>
+    </div>
+
+    <div class="field" id="range_field" hidden>
+      <label>扫描起止档（含首尾）
+        <span class="hint">一次扫完 k<sub>起</sub>～k<sub>止</sub>；给出 64 个横移格各自的跨档最低功率</span>
+      </label>
+      <div class="range-row">
+        <div class="range-box">
+          <span class="range-tag">起 k₀</span>
+          <input type="number" id="gear_start_num" min="0" max="128" step="1" value="0" inputmode="numeric" aria-label="扫描起始档">
+        </div>
+        <span class="range-dash">～</span>
+        <div class="range-box">
+          <span class="range-tag">止 k₁</span>
+          <input type="number" id="gear_end_num" min="0" max="128" step="1" value="128" inputmode="numeric" aria-label="扫描结束档">
+        </div>
+        <button type="button" id="range_full_btn" class="btn-mini">全档 0–128</button>
+      </div>
+      <div class="readout">本次扫描 <strong id="range_count">129</strong> 个间距档
+        <span class="muted">（z/z<sub>T</sub> 从 <strong id="range_z0">0.000</strong> 到 <strong id="range_z1">1.000</strong>）；
+        漂移超限的档会被报出并撤下最低功率与推荐格。</span>
       </div>
     </div>
 
@@ -89,11 +118,12 @@
     </button>
 
     <div class="presets">
-      <p class="presets-title">任务自测样例（点击填充并求解）</p>
+      <p class="presets-title">任务样例与垫片轮扫（点击填充并求解）</p>
       <div class="preset-buttons">
-        <button class="btn-preset" type="button" data-preset="A">样例 A<br><small>r₁=0.24 r₂=0.22 · 零距 k=0</small></button>
-        <button class="btn-preset" type="button" data-preset="B">样例 B<br><small>r₁=0.24 r₂=0.22 · 半距 k=64</small></button>
-        <button class="btn-preset" type="button" data-preset="C">样例 C<br><small>r₁=r₂=0.25 · 四分之一距 k=32 · N=65536</small></button>
+        <button class="btn-preset btn-preset-task active" type="button" data-preset="D">垫片轮扫 D（本轮任务）<br><small>r₁=0.60 r₂=0.45 · N=65536 · 起止档 0～128 整轮最低功率</small></button>
+        <button class="btn-preset" type="button" data-preset="A">样例 A（单档）<br><small>r₁=0.24 r₂=0.22 · 零距 k=0 · N=128</small></button>
+        <button class="btn-preset" type="button" data-preset="B">样例 B（单档）<br><small>r₁=0.24 r₂=0.22 · 半距 k=64 · N=128</small></button>
+        <button class="btn-preset" type="button" data-preset="C">样例 C（单档）<br><small>r₁=r₂=0.25 · 四分之一距 k=32 · N=65536</small></button>
       </div>
     </div>
   </section>
@@ -102,7 +132,8 @@
   <section class="panel-results">
     <div id="error_banner" class="error-banner" role="alert" hidden>
       <strong>求解被拒绝：</strong><span id="error_msg"></span>
-      <div class="error-note">按约定已撤下透光曲线与最高点结果。</div>
+      <div id="error_gears" class="error-gears"></div>
+      <div class="error-note" id="error_note">按约定已撤下透光曲线与最高点结果。</div>
     </div>
 
     <div class="card answer-card" id="answer_card">
@@ -113,43 +144,69 @@
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-label">最大透光率 T<sub>max</sub></div>
+        <div class="stat-label" id="label_tmax">最大透光率 T<sub>max</sub></div>
         <div class="stat-value" id="stat_tmax">—</div>
-        <div class="stat-sub">单位：前片入射功率 P<sub>in,1</sub> = 1</div>
+        <div class="stat-sub" id="sub_tmax">单位：前片入射功率 P<sub>in,1</sub> = 1</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">全部最高点</div>
+        <div class="stat-label" id="label_npeaks">全部最高点</div>
         <div class="stat-value" id="stat_npeaks">—</div>
-        <div class="stat-sub">64 个横移点中的并列全局峰</div>
+        <div class="stat-sub" id="sub_npeaks">64 个横移点中的并列全局峰</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">C++ 求解耗时</div>
+        <div class="stat-label" id="label_ms">C++ 求解耗时</div>
         <div class="stat-value" id="stat_ms">—</div>
         <div class="stat-sub" id="stat_wall">进程墙钟 —</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">两片功率相对漂移</div>
+        <div class="stat-label" id="label_drift">两片功率相对漂移</div>
         <div class="stat-value drift-ok" id="stat_drift">—</div>
-        <div class="stat-sub">阈值 1×10⁻⁹；超限即报错撤曲线</div>
+        <div class="stat-sub" id="sub_drift">阈值 1×10⁻⁹；超限即报错撤曲线</div>
       </div>
     </div>
 
     <div class="card chart-card">
       <div class="chart-head">
-        <h2 class="card-title"><span class="num">3</span>透光曲线 T(s)</h2>
-        <div class="chart-legend">
+        <h2 class="card-title"><span class="num">3</span><span id="chart_title">透光曲线 T(s)</span></h2>
+        <div class="chart-legend" id="chart_legend">
           <span class="legend-line"></span> 64 点透光率
           <span class="legend-dot"></span> 全局最高点
         </div>
       </div>
       <div class="chart-wrap">
         <canvas id="curve_canvas" aria-label="透光率随横移分数变化的曲线"></canvas>
-        <div id="chart_empty" class="chart-empty">尚无曲线：填写参数后点击「开始求解」</div>
+        <div id="chart_empty" class="chart-empty">尚无结果：填写参数后点击「开始求解」</div>
       </div>
-      <p class="chart-axis-note">横轴：后片相对前片的横移分数 s = δ/d（0～1 为一个周期，s=0 为零偏、开口左缘对齐）；纵轴：双片透射功率 / 前片入射功率。</p>
+      <p class="chart-axis-note" id="chart_axis_note">横轴：后片相对前片的横移分数 s = δ/d（0～1 为一个周期，s=0 为零偏、开口左缘对齐）；纵轴：双片透射功率 / 前片入射功率。</p>
     </div>
 
-    <div class="card peaks-card">
+    <div class="card scan-card" id="scan_card" hidden>
+      <h2 class="card-title"><span class="num">4</span>64 个横移格的跨档最低功率与推荐格</h2>
+      <div class="table-wrap scan-table-wrap">
+        <table class="peaks-table scan-table">
+          <thead>
+            <tr>
+              <th>横移格 j</th>
+              <th>横移分数 s = j/64</th>
+              <th>横移量 δ（以 d 计）</th>
+              <th>所选档内最低功率 min T<sub>j</sub></th>
+              <th>最低值出现档 k</th>
+              <th>推荐</th>
+            </tr>
+          </thead>
+          <tbody id="scan_body">
+            <tr><td colspan="6" class="muted">等待整轮扫描…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted scan-note">推荐格 = 64 个最低功率中的最高者（maximin：垫片档数变化时仍能保证的最低透光最多）；并列按 1×10⁻¹¹ 绝对容差保留。「最低值出现档」为升序扫描中首次取得该格最小值的间距档。</p>
+      <details class="diag">
+        <summary>扫描诊断（逐格最低值 / 出现档 / 漂移 / 耗时 / 内存）</summary>
+        <pre id="diag_json_scan">—</pre>
+      </details>
+    </div>
+
+    <div class="card peaks-card" id="peaks_card">
       <h2 class="card-title"><span class="num">4</span>所有最高点明细</h2>
       <div class="table-wrap">
         <table class="peaks-table">
@@ -179,20 +236,22 @@
           <li>均匀平面波垂直入射；单周期一维近轴衍射，周期归一化为 d=1。</li>
           <li>前片开口为左缘对齐的矩形（开口比 r₁）；间距 z 以完整 Talbot 距离 z<sub>T</sub>=2d²/λ 为基准分 128 档，档 k 对应相位因子 p<sub>m</sub>=exp(−i2π k m²/128)。</li>
           <li>C++ 用 N 点等距网格 + 内置 radix-2 FFT 做前片场传播，再与移位后的后片开口相乘积分；64 个横移位置 s<sub>j</sub>=j/64 均对应整数网格循环移位。</li>
-          <li>功率守恒守卫：比较前片出射功率 P₁ 与到达后片平面的功率 P_arr，相对漂移 &gt; 10⁻⁹ 即返回 POWER_DRIFT，前端撤下曲线。</li>
+          <li><b>整轮扫描</b>：选定起止档（0～128，含首尾）后一次返回 64 格各自的跨档最低功率 <code>min_curve[j]</code> 与取得该最小值的档 <code>min_gears[j]</code>；推荐格为最低功率中的最高格（maximin），按 10⁻¹¹ 容差保留并列。加速靠前片 FFT 全轮复用、相位按 m² mod 128 查表、64 横移相关块折叠精确重排（与逐档朴素求和同项）。</li>
+          <li>功率守恒守卫：比较前片出射功率 P₁ 与到达后片平面的功率 P_arr，相对漂移 &gt; 10⁻⁹ 即返回 POWER_DRIFT 并列出超限档，前端撤下最低功率与推荐格。</li>
         </ul>
       </div>
       <div>
-        <h3>任务规定的自测样例（见 <code>tools/selftest.py</code>）</h3>
+        <h3>任务规定的自测样例（见 <code>tools/selftest.py</code> / <code>tools/batch_check.py</code>）</h3>
         <table class="ref-table">
-          <thead><tr><th>样例</th><th>配置</th><th>解析峰位（64 点）</th></tr></thead>
+          <thead><tr><th>样例</th><th>配置</th><th>结果（64 格）</th></tr></thead>
           <tbody>
-            <tr><td>A</td><td>r₁=0.24, r₂=0.22, k=0（零距）</td><td>j=0, 1（s=0, 1/64）</td></tr>
-            <tr><td>B</td><td>r₁=0.24, r₂=0.22, k=64（半距）</td><td>j=32, 33（s=1/2, 33/64）</td></tr>
-            <tr><td>C</td><td>r₁=r₂=0.25, k=32（四分之一距）, N=65536</td><td>j=0, 32（s=0, 1/2），T<sub>max</sub>=1/8</td></tr>
+            <tr><td>A</td><td>r₁=0.24, r₂=0.22, k=0（零距）</td><td>单档峰 j=0, 1</td></tr>
+            <tr><td>B</td><td>r₁=0.24, r₂=0.22, k=64（半距）</td><td>单档峰 j=32, 33</td></tr>
+            <tr><td>C</td><td>r₁=r₂=0.25, k=32（四分之一距）, N=65536</td><td>单档峰 j=0, 32，T<sub>max</sub>=1/8</td></tr>
+            <tr><td><b>D 轮扫</b></td><td><b>r₁=0.60, r₂=0.45, N=65536, k=0～128</b></td><td><b>推荐格 j=21, 53（并列），保证最低 T≈0.2330945773</b></td></tr>
           </tbody>
         </table>
-        <p class="muted">A/B 的 N=64→128 解析 RMSE 单调下降（约 8.58e-3 → 3.44e-3）；三组样例交替各 10 次，曲线逐位一致、峰位一致；C 样例求解器自身峰值 RSS（VmHWM）约 5 MiB，低于 32 MiB 限额。</p>
+        <p class="muted">D 样例：批量一轮（129 档）求解约 0.44 s，改动前 129 次逐档求解的求解耗时合计约 2.52 s（比值约 0.18，要求 ≤0.5）；64 格最低值与逐档参考最大相差约 2.6×10⁻¹³（要求 ≤10⁻¹⁰）；批量进程 VmHWM 约 6.7 MiB（限额 32 MiB）；全档漂移 ≤1.4×10⁻¹²。</p>
       </div>
     </div>
   </div>

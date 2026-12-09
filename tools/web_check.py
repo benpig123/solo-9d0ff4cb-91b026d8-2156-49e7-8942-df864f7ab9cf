@@ -45,6 +45,10 @@ def main():
     check("双光栅".encode("utf-8") in r.data, "首页包含中文标题")
     check(b"curve_canvas" in r.data, "首页包含曲线画布")
     check(b"app.js" in r.data, "首页引用 app.js")
+    check(b"mode-switch" in r.data and b"gear_start_num" in r.data,
+          "首页包含模式切换与起止档控件")
+    check(b"scan_body" in r.data and b"btn-preset" in r.data,
+          "首页包含扫描明细表与样例按钮")
 
     print("[web] GET /healthz")
     r = client.get("/healthz")
@@ -68,6 +72,74 @@ def main():
         check(j["power"]["relative_drift"] < 1e-9, f"{name} 漂移 < 1e-9")
         check(j["timing"]["solve_ms"] >= 0, f"{name} 返回求解耗时")
         check("wall_ms" in j["timing"], f"{name} 返回进程墙钟")
+
+    print("[web] POST /api/solve 整档扫描（真实 C++ 批量进程，N=128 全档）")
+    r = client.post("/api/solve", json={
+        "r1": 0.6, "r2": 0.45, "samples": 128,
+        "gear_start": 0, "gear_end": 128})
+    j = r.get_json()
+    check(r.status_code == 200 and j.get("ok") is True,
+          f"批量扫描 HTTP 200 ok（{r.status_code} {j.get('error')}）")
+    check(j.get("mode") == "gear_scan", "批量响应 mode=gear_scan")
+    check(len(j.get("min_curve", [])) == 64, "批量 min_curve 恰为 64 点")
+    check(len(j.get("min_gears", [])) == 64, "批量 min_gears 恰为 64 档号")
+    check(j["params"]["gears_scanned"] == 129 and j["scan"]["n_gears"] == 129,
+          "批量扫描 129 档（0～128 含首尾）")
+    rec = [p["index"] for p in j.get("recommended", [])]
+    check(len(rec) >= 1 and rec == sorted(rec), f"批量推荐格非空且按序：{rec}")
+    check(abs(j["best_min_transmission"] - max(j["min_curve"])) < 1e-15,
+          "best_min_transmission == max(min_curve)")
+    tol = 1e-11 * max(1.0, j["best_min_transmission"])
+    expect_ties = [i for i, v in enumerate(j["min_curve"])
+                   if v >= j["best_min_transmission"] - tol]
+    check(rec == expect_ties, f"推荐格符合 1e-11 并列容差：{rec} == {expect_ties}")
+    check(j["scan"]["drift_gears"] == [] and j["scan"]["max_relative_drift"] < 1e-9,
+          "批量漂移列表为空且最大漂移 < 1e-9")
+    check(j["timing"]["solve_ms"] >= 0 and "wall_ms" in j["timing"],
+          "批量返回求解耗时与墙钟")
+    check(all(0 <= g <= 128 for g in j["min_gears"]), "min_gears 均在 0～128")
+
+    print("[web] POST /api/scan 别名 + k_start/k_end 别名（N=64 子范围）")
+    r = client.post("/api/scan", json={
+        "r1": 0.6, "r2": 0.45, "samples": 64, "k_start": 0, "k_end": 3})
+    j = r.get_json()
+    check(r.status_code == 200 and j.get("ok") is True, f"/api/scan 200 ok（{r.status_code}）")
+    check(j.get("mode") == "gear_scan" and j["params"]["gears_scanned"] == 4,
+          "k_start/k_end 别名与 4 档计数正确")
+
+    print("[web] 扫描范围非法 -> 400")
+    range_bad = [
+        {"r1": 0.6, "r2": 0.45, "samples": 64, "gear_start": 9, "gear_end": 2},
+        {"r1": 0.6, "r2": 0.45, "samples": 64, "gear_start": 129, "gear_end": 128},
+        {"r1": 0.6, "r2": 0.45, "samples": 64, "gear_start": "x", "gear_end": 2},
+        {"r1": 0.6, "r2": 0.45, "samples": 64, "gear_start": 0, "gear_end": 200},
+    ]
+    for i, payload in enumerate(range_bad):
+        r = client.post("/api/solve", json=payload)
+        j = r.get_json()
+        check(r.status_code == 400 and j.get("ok") is False,
+              f"非法扫描范围用例 {i} -> 400（got {r.status_code}）")
+
+    print("[web] 批量 POWER_DRIFT 契约 -> 422、带超限档、无最低功率/推荐格")
+    drift_batch = {
+        "ok": False, "mode": "gear_scan",
+        "error": {"code": "POWER_DRIFT",
+                  "message": "整档扫描 0～128 中有 2 个间距档漂移超限：档 k=[37, 88]"},
+        "scan": {"gear_start": 0, "gear_end": 128, "n_gears": 129,
+                 "drift_limit": 1e-9, "max_relative_drift": 2.5e-9,
+                 "drift_gears": [37, 88]},
+        "power": {"relative_drift": 2.5e-9, "drift_limit": 1e-9},
+    }
+    fake_completed = type("CP", (), {"returncode": 0, "stdout": json.dumps(drift_batch), "stderr": ""})()
+    with mock.patch("web.app.subprocess.run", return_value=fake_completed):
+        r = client.post("/api/solve", json={
+            "r1": 0.6, "r2": 0.45, "samples": 64, "gear_start": 0, "gear_end": 128})
+        j = r.get_json()
+        check(r.status_code == 422, f"批量漂移超限返回 422（got {r.status_code}）")
+        check(j.get("ok") is False and j["error"]["code"] == "POWER_DRIFT", "错误码 POWER_DRIFT")
+        check(j["scan"]["drift_gears"] == [37, 88], "响应携带全部超限档 drift_gears")
+        check("min_curve" not in j and "recommended" not in j and "curve" not in j,
+              "批量漂移响应不携带最低功率/推荐格/曲线（前端撤下）")
 
     print("[web] 非法参数 -> 400")
     bad_cases = [

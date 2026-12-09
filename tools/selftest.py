@@ -13,7 +13,10 @@
   3. 可复现：三组样例 A/B/C 按 A,B,C 交替各跑 10 轮（共 30 个独立进程），
      逐位比较 64 点曲线与全部峰位。
   4. 功率漂移：所有正常运行的 relative_drift 必须 < 1e-9。
-  5. 输入校验与错误契约；若驱动的是 ASan 二进制，巡检 stderr 中的消毒报告。
+  5. 整档扫描（任务 D：r=0.6/0.45、N=65536、k=0..128）：经 tools/batch_check.py
+     核对 64 格最低值对 129 次逐档参考误差 <=1e-10、推荐格 {21,53}（1e-11 并列）、
+     批量提速比 <=0.5、批量进程 RSS <=32 MiB、漂移档为空。
+  6. 输入校验与错误契约；若驱动的是 ASan 二进制，巡检 stderr 中的消毒报告。
 
 用法：
   python3 tools/selftest.py [--solver build/solver] [--rounds 10]
@@ -347,6 +350,37 @@ def phase_contract(runner, report):
     report["error_contract"] = "PASS"
 
 
+def phase_batch_scan(runner, report):
+    """[5] 本轮任务核心条款：r1=0.60/r2=0.45/N=65536/0～128 整轮扫描。
+
+    复用 tools/batch_check.py 的验收：64 格最低值对 129 次逐档参考
+    （同一求解器保留的单档路径）误差 <=1e-10、推荐格 1e-11 并列 == {21,53}、
+    批量 solve_ms 中位数 <= 逐档合计 1/2、批量进程 RSS <=32 MiB、漂移守卫。
+    """
+    print("\n[5] 整档扫描验收：任务 D（r1=0.60 r2=0.45 N=65536 k=0～128 含首尾）")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import batch_check  # 同目录交付工具，纯标准库
+
+    bc = batch_check.evaluate(Path(runner.bin), repeats=1)
+    report["batch_scan"] = {
+        "result": bc.get("result"),
+        "passed": bc.get("passed"),
+        "max_min_diff_vs_reference": bc.get("max_min_diff_vs_reference"),
+        "speed": bc.get("speed"),
+        "batch_runs": bc.get("batch_runs"),
+        "checks": bc.get("checks"),
+        "elapsed_seconds": bc.get("elapsed_seconds"),
+    }
+    speed = bc.get("speed") or {}
+    print(f"    最大逐格误差={bc.get('max_min_diff_vs_reference'):.3e} "
+          f"提速比(solve)={speed.get('ratio_solve'):.3f}（闸门 <=0.5） "
+          f"推荐={[p['index'] for p in (bc.get('batch') or {}).get('recommended', [])]}")
+    if not bc.get("passed"):
+        failed = [c["name"] for c in bc.get("checks", []) if not c["passed"]]
+        raise AssertionError(f"整档扫描验收失败: {failed}")
+    print("    -> 整档扫描条款全部 PASS（数值 1e-10 / 提速 0.5 / RSS 32MiB / 漂移）")
+
+
 def main():
     ap = argparse.ArgumentParser(description="双光栅求解器端到端自测")
     ap.add_argument("--solver", default=str(ROOT / "build" / "solver"))
@@ -375,6 +409,10 @@ def main():
         phase_rss(runner, report["phases"], args.skip_rss)
         phase_repro(runner, report["phases"], args.rounds)
         phase_contract(runner, report["phases"])
+        if not args.skip_rss:
+            # --skip-rss 用于 ASan 二进制（内存/计时口径不同）；批量正确性已由
+            # 求解器 --selftest 内置的批量检查与 tools/asan_check.sh 覆盖。
+            phase_batch_scan(runner, report["phases"])
     except AssertionError as exc:
         report["result"] = "FAIL"
         report["failure"] = str(exc)

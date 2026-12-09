@@ -31,19 +31,109 @@ app = Flask(__name__)
 # 让 API 直接输出 UTF-8 中文（默认会转成 \uXXXX，前端 JSON 解析不受影响）
 app.json.ensure_ascii = False
 
+# 起止档字段的多套别名（与 C++ 求解器 scanRangeFromJson 保持一致）
+RANGE_START_KEYS = (
+    "gear_start", "gearStart", "start_gear", "startGear",
+    "k_start", "kStart", "start_k", "startK",
+    "gear0", "k0", "gear_lo", "k_lo", "lo", "start",
+)
+RANGE_END_KEYS = (
+    "gear_end", "gearEnd", "end_gear", "endGear",
+    "k_end", "kEnd", "end_k", "endK",
+    "gear1", "k1", "gear_hi", "k_hi", "hi", "end",
+)
+RANGE_ARRAY_KEYS = (
+    "gear_range", "gearRange", "k_range", "kRange",
+    "scan_range", "scanRange", "gear_span", "gears", "range",
+)
+
 
 def _fail(code: str, message: str, http_status: int):
     return jsonify({"ok": False, "error": {"code": code, "message": message}}), http_status
 
 
+def _extract_scan_range(data):
+    """从请求体解析扫描起止档。
+
+    返回 (start, end)；请求中没有任何范围字段时返回 None（走原有单档路径）。
+    标量别名、二元数组、{start,end} 对象均接受；校验规则与 C++ 一致。
+    """
+    start = None
+    end = None
+
+    def read_scalar(keys, which, label):
+        nonlocal start, end
+        for key in keys:
+            if key not in data:
+                continue
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{label}必须是数字")
+            value = float(value)
+            if not math.isfinite(value) or abs(value - round(value)) > 1e-9:
+                raise ValueError(f"{label}必须是整数")
+            iv = int(round(value))
+            if not (0 <= iv <= 128):
+                raise ValueError(f"{label}必须在 0～128 之间")
+            if which == "start":
+                start = iv
+            else:
+                end = iv
+            return
+
+    read_scalar(RANGE_START_KEYS, "start", "扫描起始档")
+    read_scalar(RANGE_END_KEYS, "end", "扫描结束档")
+
+    for key in RANGE_ARRAY_KEYS:
+        if key not in data:
+            continue
+        spec = data[key]
+        if isinstance(spec, (list, tuple)) and len(spec) == 2:
+            a, b = spec
+        elif isinstance(spec, dict) and "start" in spec and "end" in spec:
+            a, b = spec["start"], spec["end"]
+        else:
+            raise ValueError(f"字段 {key} 必须是 [起始档, 结束档] 或 {{start,end}}")
+        for label, value in (("起始档", a), ("结束档", b)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{label}必须是数字")
+            value = float(value)
+            if not math.isfinite(value) or abs(value - round(value)) > 1e-9:
+                raise ValueError(f"{label}必须是整数")
+            iv = int(round(value))
+            if not (0 <= iv <= 128):
+                raise ValueError(f"{label}必须在 0～128 之间")
+            if label == "起始档":
+                start = iv
+            else:
+                end = iv
+        break
+
+    if start is None and end is None:
+        return None
+    if start is None:
+        start = int(data.get("gear", 0)) if isinstance(data.get("gear"), (int, float)) and not isinstance(data.get("gear"), bool) else 0
+    if end is None:
+        end = 128
+    if start > end:
+        raise ValueError("扫描起始档不能大于结束档（0～128，含首尾）")
+    return start, end
+
+
 def _validate_payload(data):
-    """返回 (request_dict, error_response)。校验规则与 C++ 求解器一致。"""
+    """返回 (request_dict, error_response)。校验规则与 C++ 求解器一致。
+
+    不含范围字段时为原有单档请求（r1/r2/gear/samples）；含起止档时为整档
+    扫描请求（r1/r2/samples + gear_start/gear_end）。
+    """
     if not isinstance(data, dict):
         return None, _fail("BAD_REQUEST", "请求体必须是 JSON 对象", 400)
 
-    def number(key, lo, hi, label, integer=False):
+    def number(key, lo, hi, label, integer=False, required=True):
         if key not in data:
-            raise ValueError(f"缺少字段 {key}")
+            if required:
+                raise ValueError(f"缺少字段 {key}")
+            return None
         value = data[key]
         # bool 是 int 的子类，显式拒绝
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -64,13 +154,19 @@ def _validate_payload(data):
     try:
         r1 = number("r1", 0.1, 0.9, "前片开口比 r1")
         r2 = number("r2", 0.1, 0.9, "后片开口比 r2")
-        gear = number("gear", 0, 128, "间距档 k", integer=True)
         samples = number("samples", 64, 65536, "采样数 N", integer=True)
+        if samples & (samples - 1) != 0:
+            raise ValueError("采样数 N 必须是 2 的幂（64～65536）")
+
+        scan = _extract_scan_range(data)
+        if scan is not None:
+            start, end = scan
+            return {"r1": r1, "r2": r2, "samples": samples,
+                    "gear_start": start, "gear_end": end}, None
+
+        gear = number("gear", 0, 128, "间距档 k", integer=True)
     except ValueError as exc:
         return None, _fail("INVALID_PARAMETER", str(exc), 400)
-
-    if samples & (samples - 1) != 0:
-        return None, _fail("INVALID_PARAMETER", "采样数 N 必须是 2 的幂（64～65536）", 400)
 
     return {"r1": r1, "r2": r2, "gear": gear, "samples": samples}, None
 
@@ -88,7 +184,16 @@ def healthz():
 
 
 @app.post("/api/solve")
+@app.post("/api/scan")
 def api_solve():
+    """POST /api/solve（及别名 /api/scan）。
+
+    单档请求 {r1,r2,gear,samples} -> 原有 64 点曲线响应（格式不变）；
+    整档扫描请求额外带 gear_start/gear_end（或别名）-> min_curve[64]、
+    min_gears[64]、recommended[]、scan.drift_gears。
+    求解器报告 POWER_DRIFT（含批量扫描的超限档列表）时返回 422 且不带
+    曲线/最低功率，前端据此报错并撤下结果。
+    """
     payload, error = _validate_payload(request.get_json(silent=True))
     if error is not None:
         return error

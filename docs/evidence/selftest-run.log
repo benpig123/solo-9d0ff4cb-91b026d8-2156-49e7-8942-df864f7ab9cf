@@ -1,3 +1,4 @@
+python3 tools/selftest.py --solver build/solver --rounds 10
 求解器: /workspace/build/solver
 Python: 3.11.2  平台: Linux x86_64
 
@@ -38,29 +39,48 @@ Python: 3.11.2  平台: Linux x86_64
   [PASS] sample C drift < 1e-9
   [PASS] sample C peaks == {0,32} (got 0,32,)
   [PASS] sample C max == 1/8 (got 0.125000)
-  [INFO] sample C solve_ms=18.9695 rusage_maxrss_kb=16640 vmhwm_kb=5504
-== selftest: 35/35 checks passed ==
+  [INFO] sample C solve_ms=19.2123 rusage_maxrss_kb=17024 vmhwm_kb=5504
+  [PASS] folded correlation == naive at N=65536 r=0.6/0.45 worstDiff=0.000000
+  [PASS] folded==naive r2=0.130000 N=1024 worst=0.000000
+  [PASS] folded==naive r2=0.870000 N=2048 worst=0.000000
+  [PASS] folded==naive r2=0.450000 N=64 worst=0.000000
+  [PASS] folded==naive r2=0.600000 N=128 worst=0.000000
+  [PASS] batch drift predicate accepts relative 5e-10
+  [PASS] batch drift predicate rejects relative 5e-9
+  [PASS] batch drift predicate rejects NaN
+  [PASS] batch N=256 0..128 ok (maxDrift=0.000000)
+  [PASS] batch N=256 reports no drift gears
+  [PASS] batch N=256 scans 129 gears
+  [PASS] batch minima == 129 naive per-gear minima N=256 worstDiff=0.000000
+  [PASS] batch recommended tie set == brute-force set
+  [PASS] batch subrange 10..20 (11 gears) matches brute force worst=0.000000
+  [PASS] TASK batch 0.6/0.45 N=65536 0..128 ok (maxDrift=1.302833e-12)
+  [PASS] TASK batch no drift gears
+  [PASS] TASK batch recommended == {21,53} (got 21,53,)
+  [PASS] TASK batch best min ≈ 0.2330945773 (got 0.233095)
+  [INFO] TASK batch solve_ms=455.819 rusage_maxrss_kb=17024 vmhwm_kb=6816 max_drift=1.302833e-12
+== selftest: 53/53 checks passed ==
 
 [1] 解析曲线 RMSE：(0.24,0.22) 零距 k=0 / 半距 k=64，N=64 vs 128
-    zero-k0   N=  64  RMSE=8.575264e-03  peaks=[0, 1]  Tmax=0.234375000000  drift=4.44e-16  solve=0.027 ms
-    zero-k0   N= 128  RMSE=3.437056e-03  peaks=[0, 1]  Tmax=0.226562500000  drift=6.88e-16  solve=0.044 ms
+    zero-k0   N=  64  RMSE=8.575264e-03  peaks=[0, 1]  Tmax=0.234375000000  drift=4.44e-16  solve=0.036 ms
+    zero-k0   N= 128  RMSE=3.437056e-03  peaks=[0, 1]  Tmax=0.226562500000  drift=6.88e-16  solve=0.053 ms
     -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
-    half-k64  N=  64  RMSE=8.575264e-03  peaks=[32, 33]  Tmax=0.234375000000  drift=2.22e-16  solve=0.029 ms
-    half-k64  N= 128  RMSE=3.437056e-03  peaks=[32, 33]  Tmax=0.226562500000  drift=6.88e-16  solve=0.043 ms
+    half-k64  N=  64  RMSE=8.575264e-03  peaks=[32, 33]  Tmax=0.234375000000  drift=2.22e-16  solve=0.041 ms
+    half-k64  N= 128  RMSE=3.437056e-03  peaks=[32, 33]  Tmax=0.226562500000  drift=6.88e-16  solve=0.055 ms
     -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
 
 [2] RSS 限额：(0.25,0.25) k=32 N=65536
-    求解器 VmHWM 峰值 RSS = 5216 KiB = 5.09 MiB（求解器镜像自身，主判据）
-    getrusage ru_maxrss   = 17152 KiB = 16.75 MiB（含 Python fork 启动窗口，保守口径）
-    RUSAGE_CHILDREN.ru_maxrss = 17152 KiB（父进程交叉核对）
+    求解器 VmHWM 峰值 RSS = 5120 KiB = 5.00 MiB（求解器镜像自身，主判据）
+    getrusage ru_maxrss   = 17408 KiB = 17.00 MiB（含 Python fork 启动窗口，保守口径）
+    RUSAGE_CHILDREN.ru_maxrss = 17408 KiB（父进程交叉核对）
     限额 32 MiB = 32768 KiB
-    peaks=[0, 32] Tmax=0.125000000000 solve=19.26 ms drift=1.22e-12
+    peaks=[0, 32] Tmax=0.125000000000 solve=19.66 ms drift=1.22e-12
     -> RSS 判据 PASS（VmHWM 与保守 ru_maxrss 均 < 32 MiB）
 
 [3] 可复现：三组样例 A/B/C 交替各跑 10 轮（共 30 个进程）
-    A_0.24_0.22_k0             fp=9c7d4b03d3f7c30d peaks=[0, 1] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.043ms 最大漂移=6.88e-16 => PASS
-    B_0.24_0.22_k64            fp=eac5c5b3cebafe62 peaks=[32, 33] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.046ms 最大漂移=6.88e-16 => PASS
-    C_0.25_0.25_k32_N65536     fp=39c0931ea49e5486 peaks=[0, 32] 曲线逐位一致=True 峰位一致=True 耗时中位数=19.274ms 最大漂移=1.22e-12 => PASS
+    A_0.24_0.22_k0             fp=9c7d4b03d3f7c30d peaks=[0, 1] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.048ms 最大漂移=6.88e-16 => PASS
+    B_0.24_0.22_k64            fp=eac5c5b3cebafe62 peaks=[32, 33] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.053ms 最大漂移=6.88e-16 => PASS
+    C_0.25_0.25_k32_N65536     fp=39c0931ea49e5486 peaks=[0, 32] 曲线逐位一致=True 峰位一致=True 耗时中位数=19.509ms 最大漂移=1.22e-12 => PASS
     30 次交替求解总墙钟 0.28 s（含进程启动与 JSON 序列化）
 
 [4] 错误契约与输入校验
@@ -71,5 +91,31 @@ Python: 3.11.2  平台: Linux x86_64
     [PASS] N 超上限: code=INVALID_REQUEST msg=采样数 N 必须是 64～65536 之间的 2 的幂
     [PASS] 畸形 JSON 返回结构化错误
 
+[5] 整档扫描验收：任务 D（r1=0.60 r2=0.45 N=65536 k=0～128 含首尾）
+[1] 逐档参考：0～128 共 129 个独立单档进程（r1=0.6,r2=0.45,N=65536）
+
+    逐档 solve_ms 合计 = 2582.5 ms；进程墙钟合计 = 2922.1 ms；最大漂移 = 9.79e-13
+[2] 一次批量扫描（重复 1 次取中位数计时）
+    run 1: solve_ms=463.00 wall_ms=466.6 ok=True
+  [PASS] 批量响应 mode=gear_scan — gear_scan
+  [PASS] min_curve 恰为 64 点
+  [PASS] min_gears 恰为 64 且档位合法
+  [PASS] 扫描档数 = 129（含首尾）
+  [PASS] recommended 与 1e-11 并列容差集合一致 — recommended=[21, 53] ties=[21, 53]
+  [PASS] 任务基准推荐格 == [21,53] — [21, 53]
+  [PASS] best_min ≈ 0.2330945773273（|差|<1e-10） — got=0.23309457732731206 diff=1.207e-14
+  [PASS] recommended 条目携带 min_transmission/min_gear/shift
+  [PASS] 64 格最低值 vs 逐档参考最大差 <= 1e-10 — worst=2.568e-13 at j=28（参考 j=28=0.13432645360948633,批量=0.13432645360974316）
+  [PASS] 推荐格与逐档参考的 1e-11 并列集一致 — batch=[21, 53] ref=[21, 53]
+  [PASS] 提速闸门：批量 solve_ms 中位数 <= 逐档 solve_ms 合计的 1/2 — batch=463.0ms / refSum=2582.5ms ratio=0.179（要求 <=0.5）
+  [PASS] 墙钟口径：批量墙钟中位数 <= 129 进程墙钟合计的 1/2（信息性） — batch=466.6ms / refWallSum=2922.1ms ratio=0.160
+  [PASS] 批量进程 VmHWM <= 32768 KiB（32 MiB） — vm_hwm_kb=6588（6.43 MiB）
+  [PASS] 批量进程 getrusage ru_maxrss <= 32768 KiB — peak_rss_kb=18304（17.88 MiB）
+  [PASS] 全档最大功率漂移 < 1e-9 — max_drift=1.303e-12
+  [PASS] scan.drift_gears 为空 — []
+  [PASS] 子范围 k_start/k_end=10..20（N=256）返回 11 档结果 — ok=True n=11
+    最大逐格误差=2.568e-13 提速比(solve)=0.179（闸门 <=0.5） 推荐=[21, 53]
+    -> 整档扫描条款全部 PASS（数值 1e-10 / 提速 0.5 / RSS 32MiB / 漂移）
+
 ================ SELFTEST PASS ================
-全部条款通过，总耗时 0.36 s；报告: /workspace/build/selftest-report.json
+全部条款通过，总耗时 4.33 s；报告: /workspace/build/selftest-report.json

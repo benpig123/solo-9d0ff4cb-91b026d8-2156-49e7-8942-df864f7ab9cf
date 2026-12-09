@@ -6,11 +6,14 @@
 #
 # 内容：
 #   1) 运行求解器内置 --selftest（FFT 往返/Parseval、解析重叠、漂移守卫、
-#      参数校验、A/B/C 三个样例端到端，含 N=65536 的 C 样例），
+#      参数校验、A/B/C 样例端到端、块折叠相关一致性与 0～128 整档扫描，
+#      含 N=65536 的任务 D 批量检查），
 #      在 AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer 下
-#      必须 35/35 通过且无任何消毒报告；
+#      必须全部通过且无任何消毒报告；
 #   2) 用三个任务样例的 JSON 请求各跑一次 ASan 求解进程（bash 直接拉起，
-#      避免长驻驱动进程），校验 JSON ok、关键峰位、漂移阈值与 stderr 洁净。
+#      避免长驻驱动进程），校验 JSON ok、关键峰位、漂移阈值与 stderr 洁净；
+#   3) 用 r=0.6/0.45、N=256、k=0..128 的整档扫描请求跑一次 ASan 批量进程，
+#      校验 min_curve/min_gears 长度、129 档计数与漂移列表。
 #
 # 退出码非 0 表示 ASan/UBSan/泄漏/样例校验失败。
 # =============================================================================
@@ -36,7 +39,7 @@ CASE_TIMEOUT="${CASE_TIMEOUT:-120}"
 ERR_MAX_BYTES=200000
 
 echo "== ASan/UBSan check: $BIN =="
-echo "-- [1/2] built-in selftest under sanitizers (timeout ${CASE_TIMEOUT}s) --"
+echo "-- [1/3] built-in selftest under sanitizers (timeout ${CASE_TIMEOUT}s) --"
 timeout --kill-after=5 "$CASE_TIMEOUT" "$BIN" --selftest >"$WORK/builtin.out" 2>"$WORK/builtin.err"
 rc=$?
 tail -3 "$WORK/builtin.out"
@@ -51,10 +54,19 @@ if grep -Eq 'AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|DEADLYSIG
   head -c 4000 "$WORK/builtin.err" >&2
   exit 1
 fi
-grep -q '35/35 checks passed' "$WORK/builtin.out" || {
-  echo "expected 35/35 checks passed" >&2; exit 1; }
+grep -qE '[0-9]+/[0-9]+ checks passed' "$WORK/builtin.out" || {
+  echo "expected 'N/N checks passed' in builtin selftest" >&2; exit 1; }
+# 内置自检必须全部通过（失败时二进制退出码非 0，上面已拦；这里再核对计数分子=分母）
+python3 - "$WORK/builtin.out" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+m = re.search(r"== selftest: (\d+)/(\d+) checks passed ==", text)
+assert m, "未找到 selftest 汇总行"
+assert m.group(1) == m.group(2), f"自检未全过: {m.group(0)}"
+print(f"    builtin selftest {m.group(1)}/{m.group(2)} 全部通过")
+PY
 
-echo "-- [2/2] three task samples through ASan CLI (timeout ${CASE_TIMEOUT}s each) --"
+echo "-- [2/3] three task samples through ASan CLI (timeout ${CASE_TIMEOUT}s each) --"
 run_case() {
   local name="$1" payload="$2" expect_peaks="$3"
   printf '%s' "$payload" >"$WORK/$name.req.json"
@@ -94,4 +106,31 @@ run_case A '{"r1":0.24,"r2":0.22,"gear":0,"samples":64}'      '0,1'  || exit 1
 run_case B '{"r1":0.24,"r2":0.22,"gear":64,"samples":64}'     '32,33' || exit 1
 run_case C '{"r1":0.25,"r2":0.25,"gear":32,"samples":65536}' '0,32' || exit 1
 
-echo "== ASan/UBSan check PASS（无内存错误、无未定义行为、无泄漏；三样本峰位正确） =="
+echo "-- [3/3] 整档扫描 CLI（r=0.6/0.45, N=256, k=0..128）经 ASan 运行 --"
+printf '%s' '{"r1":0.6,"r2":0.45,"samples":256,"gear_start":0,"gear_end":128}' \
+  >"$WORK/batch.req.json"
+timeout --kill-after=5 "$CASE_TIMEOUT" "$BIN" <"$WORK/batch.req.json" \
+    >"$WORK/batch.out.json" 2>"$WORK/batch.err"
+rc=$?
+if [[ $rc -ne 0 ]]; then
+  echo "[batch] solver exited $rc (124=timeout)" >&2
+  head -c 4000 "$WORK/batch.err" >&2; exit 1
+fi
+if [[ -s "$WORK/batch.err" ]] && grep -Eq 'AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|DEADLYSIGNAL|runtime error:' \
+     "$WORK/batch.err" "$WORK/batch.out.json"; then
+  echo "[batch] sanitizer report:" >&2; head -c 4000 "$WORK/batch.err" >&2; exit 1
+fi
+python3 - "$WORK/batch.out.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d.get("ok") is True, d.get("error")
+assert d.get("mode") == "gear_scan", d.get("mode")
+assert len(d["min_curve"]) == 64 and len(d["min_gears"]) == 64
+assert d["params"]["gears_scanned"] == 129
+assert d["scan"]["drift_gears"] == []
+assert d["scan"]["max_relative_drift"] < 1e-9
+print(f"    batch scan N=256 k=0..128 recommended={[p['index'] for p in d['recommended']]} "
+      f"solve_ms={d['timing']['solve_ms']:.1f} vmhwm_kb={d['process'].get('vm_hwm_kb')} OK")
+PY
+
+echo "== ASan/UBSan check PASS（无内存错误、无未定义行为、无泄漏；单档三样本与整档扫描均正确） =="
